@@ -1,0 +1,66 @@
+# Aurora Music 更新说明（GitHub Releases）
+
+软件内置「检查更新」入口（左侧栏底部 **检查更新 v0.1.0**），更新源 **只用 GitHub Releases**（不用夸克网盘）。
+
+## 一、客户端怎么更新
+
+1. 启动软件或点「检查更新」→ 主进程读取 GitHub Release（匿名 API，60 次/小时/IP）→ 比较版本号（逐段数字比较，0.10.0 > 0.9.0）。
+2. 有新版本 → 弹窗显示版本号、更新说明 → 点「下载新版本」→ 软件内流式下载 `AuroraMusic-Setup-<版本号>.exe` 并显示进度。
+3. 下载完成 → 按 Release 里的 `sha256` / 大小 校验安装包完整性 → 通过后运行新安装包（静默覆盖安装）并自动重启。
+4. 校验不通过（大小不符 / SHA-256 不一致 / 版本资源不符）→ 拒绝安装，并提示手动下载网址。
+
+### 更新失败怎么办
+
+检查更新失败、下载失败、校验失败、安装失败时，弹窗里会显示 GitHub Release 页面网址
+`https://github.com/<owner>/<repo>/releases/latest`，并提供两个按钮：
+
+- **打开下载页**：用系统浏览器打开该页面，手动下载 `AuroraMusic-Setup-<版本号>.exe`；
+- **选择已下载的安装包**：选刚才下载的 exe，软件同样会先校验完整性再安装。
+
+### 更新源配置（update-config.json）
+
+```json
+{ "feed": "https://api.github.com/repos/Abracadabra-sthd/aurora-music-updates/releases/latest" }
+```
+
+- 读取优先级：环境变量 `AURORA_UPDATE_FEED` > 安装目录 `update-config.json` > `%APPDATA%\local-music-player\update-config.json`。
+- `feed` 也支持简写 `github:<owner>/<repo>`，或网页清单地址 `https://github.com/<owner>/<repo>/releases/latest/download/latest.json`。
+- 双通道后备：API 失败（如共享代理出口 403）自动退回网页 `latest.json`，网页被重置则换 API；两路都失败时提示的错误信息会拼上两边原因。所以 **不需要** 再配置任何下载页。
+
+## 二、发布一个新版本
+
+1. 修改 `package.json` 的 `version`（例如 `0.1.0` → `0.2.0`）。
+2. 编译 + 生成清单（产物 `release/AuroraMusic-Setup-<版本号>.exe` 与 `release/latest.json`）：
+
+```powershell
+npm run dist:update
+```
+
+3. 发布到 GitHub Releases（需要 `GITHUB_TOKEN`，classic PAT 勾 `repo`，或 fine-grained 勾 Contents 读写）：
+
+```powershell
+$env:GITHUB_TOKEN = "ghp_xxx"
+$env:UPDATE_NOTES = "本次更新说明"
+npm run publish:github -- Abracadabra-sthd/aurora-music-updates
+```
+
+脚本会自动：创建/复用 Release（tag `v<版本号>`）→ 删除同名旧资产 → 上传 exe 与 `latest.json` → 生成 `release/update-config.json`。
+加 `$env:AURORA_APPLY_CONFIG="1"` 可顺便把 `update-config.json` 写到本机已安装软件的目录和 `%APPDATA%\local-music-player\`。
+
+## 三、完整性校验规则（`electron/main.cjs` 的 `verifyInstallerFile`）
+
+1. Release 资产大小（`size`）必须与下载文件字节数一致；
+2. Release 清单里的 `sha256` 全量比对；
+3. 都没有时，读取 exe 的 `ProductVersion` 必须等于目标版本号。
+
+任何一条不通过都会取消安装，并返回手动下载页网址。
+
+## 四、相关文件
+
+| 文件 | 作用 |
+| --- | --- |
+| `electron/main.cjs` | `update:check`（GitHub 双通道比对版本，返回 `downloadUrl`）、`update:download`、`update:install`、`update:pickInstaller`、`update:openDownloadPage`（浏览器打开手动下载页）、`verifyInstallerFile` |
+| `electron/preload.cjs` | 暴露 `checkUpdate / downloadUpdate / installUpdate / pickInstaller / openDownloadPage` 等接口 |
+| `src/App.vue` | 更新弹窗：发现新版本 / 下载进度 / 校验 / 安装 / 失败时显示网址并可打开下载页或选择安装包 |
+| `scripts/publish-github.mjs` | 一键发布到 GitHub Releases |
+| `scripts/make-update-manifest.mjs` | 生成 `release/latest.json`（`version / notes / url / size / sha256`） |
