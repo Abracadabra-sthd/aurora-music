@@ -121,10 +121,10 @@ npm run electron
 # 打包 Windows 安装包并生成更新清单（release/AuroraMusic-Setup-<版本>.exe、latest.json、AuroraWeb-<版本>.json）
 npm run dist:update
 
-# 发布稳定版到源码仓库 Releases（自动识别 stable 通道）
+# 发布正式版到源码仓库 Releases（自动识别 stable 通道；只允许正式版号 x.y.z，会拒绝 -beta.N）
 npm run publish:github -- Abracadabra-sthd/aurora-music
 
-# 发布 Beta 版到更新仓库 Releases（自动识别 beta 通道）
+# 发布 Beta 版到 Beta 仓库 Releases（自动识别 beta 通道；只允许 x.y.z-beta.N 版本号）
 npm run publish:github -- Abracadabra-sthd/aurora-music-updates
 ```
 
@@ -132,8 +132,9 @@ npm run publish:github -- Abracadabra-sthd/aurora-music-updates
 
 ## 下载与更新
 
-- 稳定版更新仓库：[Abracadabra-sthd/aurora-music](https://github.com/Abracadabra-sthd/aurora-music)（Releases 为正式版本）
-- Beta 版更新仓库：[Abracadabra-sthd/aurora-music-updates](https://github.com/Abracadabra-sthd/aurora-music-updates)（Releases 为测试版本）
+- 正式版更新仓库：[Abracadabra-sthd/aurora-music](https://github.com/Abracadabra-sthd/aurora-music)（Releases 只发布正式版，版本号 `x.y.z`）
+- Beta 版更新仓库：[Abracadabra-sthd/aurora-music-updates](https://github.com/Abracadabra-sthd/aurora-music-updates)（发布 Beta 版本，版本号 `x.y.z-beta.N`）
+- 当前最新 Beta 内容已作为正式版 **v0.13.0** 发布于源码仓库；后续 Beta 版本稳定后去掉 `-beta.N` 后缀，按正式版号发布到源码仓库
 
 安装版默认从稳定版通道检查更新，可在「设置 → 软件更新 → 更新通道」切换到 Beta 版；安装版可直接在软件内点击侧栏更新箭头或「设置 → 检查更新」完成升级。当仅修改前端代码时优先使用热补丁，无需重新下载完整安装包；改动了主程序的版本会自动改为下载完整安装包，并且不会上传热补丁。
 

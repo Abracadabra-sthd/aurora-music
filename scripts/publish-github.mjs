@@ -12,6 +12,9 @@
 //   脚本会按仓库名自动识别通道（…/aurora-music → stable，…/aurora-music-updates → beta），
 //   也可以用 --stable / --beta 参数或 AURORA_RELEASE_CHANNEL=stable|beta 显式指定。
 //   生成的 update-config.json 会同时写入 { "channel": "stable|beta", "feed": "..." }。
+//   版本号强规则：源码仓库（stable）只接受正式版号 x.y.z，拒绝 -beta.N 等预发布版本号；
+//                  Beta 仓库（beta）只接受 x.y.z-beta.N 版本号，拒绝正式版号。
+//                  转正时把版本号去掉 -beta.N 后缀，重新打包后发布到源码仓库。
 //
 // 可选环境变量：
 //   GITHUB_REPO=owner/repo      等价于命令行参数
@@ -98,6 +101,31 @@ const channel = channelArg === 'beta' || channelArg === 'stable'
           : ''
 console.log(`发布通道：${channel === 'beta' ? 'Beta 版' : channel === 'stable' ? '稳定版' : '未指定'}（${owner}/${repoName}）`)
 
+// 版本号通道规则（语义化版本 SemVer）：
+//   源码仓库（稳定版 / stable）只发布正式版号 x.y.z，例如 0.13.1、0.14.0；禁止把 -beta.1 这类预发布版本号发到源码仓库
+//   Beta 仓库（beta）只发布 Beta 预发布版本号 x.y.z-beta.N，例如 0.14.0-beta.1；转正时去掉 -beta.N 后缀，重新打包发布到源码仓库
+const versionMatch = String(version || '').match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/)
+if (!versionMatch) {
+  console.error(`package.json 版本号不符合语义化版本格式（应为 x.y.z 或 x.y.z-beta.N）：${version}`)
+  process.exit(1)
+}
+const prereleaseTag = versionMatch[4] || ''
+if (channel === 'stable') {
+  if (prereleaseTag) {
+    console.error(`源码仓库（${repoArg}）只发布正式版，当前版本号 ${version} 带有预发布后缀 -${prereleaseTag}，已拒绝发布。请把版本号改为正式版号 ${versionMatch[1]}.${versionMatch[2]}.${versionMatch[3]} 后重新打包发布。`)
+    process.exit(1)
+  }
+} else if (channel === 'beta') {
+  if (!prereleaseTag) {
+    console.error(`Beta 仓库（${repoArg}）只发布 Beta 预发布版本号，当前版本号 ${version} 是正式版号，已拒绝发布。请使用 x.y.z-beta.N 版本号（例如 ${versionMatch[1]}.${versionMatch[2]}.${versionMatch[3]}-beta.1）或提升版本号后再发布。`)
+    process.exit(1)
+  }
+  if (!/^beta\.\d+$/i.test(prereleaseTag)) {
+    console.error(`Beta 仓库（${repoArg}）的预发布后缀必须为 -beta.N（例如 0.14.0-beta.1），当前版本号为 ${version}，已拒绝发布。`)
+    process.exit(1)
+  }
+}
+
 // ---------- 1. 生成本地 latest.json ----------
 const buf = fs.readFileSync(exePath)
 const sha256 = crypto.createHash('sha256').update(buf).digest('hex')
@@ -177,17 +205,46 @@ if (hotSupported) {
 }
 const webUrl = web ? `https://github.com/${owner}/${repoName}/releases/download/${tag}/${web.fileName}` : ''
 
-// 跨版本升级用：汇总仓库里所有历史 Release 的更新说明，写入 latest.json 的 history
-// （客户端在「当前版本 < 版本 <= 最新版本」之间的说明会被合并展示，跳过的版本内容不会丢）
-function verParts(v) {
-  return String(v || '0').replace(/^v/i, '').split(/[.\-+_]/).map((n) => parseInt(n, 10) || 0)
+// 按 SemVer 比较版本：主.次.修订逐段比较；同主版本下 正式版 > 预发布版（如 0.14.0 > 0.14.0-beta.2 > 0.14.0-beta.1 > 0.13.9）
+function parseSemver(v) {
+  const m = String(v || '0').trim().replace(/^v/i, '').match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/)
+  if (!m) return null
+  return { nums: [Number(m[1]) || 0, Number(m[2]) || 0, Number(m[3]) || 0], pre: m[4] ? m[4].split('.') : [] }
 }
 function cmpVer(a, b) {
-  const pa = verParts(a)
-  const pb = verParts(b)
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const x = pa[i] || 0
-    const y = pb[i] || 0
+  const pa = parseSemver(a)
+  const pb = parseSemver(b)
+  if (pa && pb) {
+    for (let i = 0; i < 3; i++) {
+      if (pa.nums[i] !== pb.nums[i]) return pa.nums[i] > pb.nums[i] ? 1 : -1
+    }
+    if (!pa.pre.length && !pb.pre.length) return 0
+    if (!pa.pre.length) return 1
+    if (!pb.pre.length) return -1
+    const n = Math.max(pa.pre.length, pb.pre.length)
+    for (let i = 0; i < n; i++) {
+      const x = pa.pre[i]
+      const y = pb.pre[i]
+      if (x === undefined) return -1
+      if (y === undefined) return 1
+      const xn = /^\d+$/.test(x)
+      const yn = /^\d+$/.test(y)
+      if (xn && yn) {
+        const d = Number(x) - Number(y)
+        if (d !== 0) return d > 0 ? 1 : -1
+      } else if (xn !== yn) {
+        return xn ? -1 : 1
+      } else if (x !== y) {
+        return x > y ? 1 : -1
+      }
+    }
+    return 0
+  }
+  const va = String(a || '0').replace(/^v/i, '').split(/[.\-+_]/).map((x) => parseInt(x, 10) || 0)
+  const vb = String(b || '0').replace(/^v/i, '').split(/[.\-+_]/).map((x) => parseInt(x, 10) || 0)
+  for (let i = 0; i < Math.max(va.length, vb.length); i++) {
+    const x = va[i] || 0
+    const y = vb[i] || 0
     if (x !== y) return x > y ? 1 : -1
   }
   return 0

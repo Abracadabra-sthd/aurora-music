@@ -21,10 +21,12 @@
 
 软件内置两个更新通道，可在「设置 → 软件更新 → 更新通道」里切换（切换后会自动重新检查更新）：
 
-| 通道 | 更新源 | 用途 |
-| --- | --- | --- |
-| 稳定版（默认） | `https://api.github.com/repos/Abracadabra-sthd/aurora-music/releases/latest` | 源码仓库 `Abracadabra-sthd/aurora-music` 的 Releases，只发布稳定版本 |
-| Beta 版 | `https://api.github.com/repos/Abracadabra-sthd/aurora-music-updates/releases/latest` | 更新仓库 `Abracadabra-sthd/aurora-music-updates` 的 Releases，发布测试版本 |
+| 通道 | 更新源 | 版本号规则 | 用途 |
+| --- | --- | --- | --- |
+| 稳定版（默认） | `https://api.github.com/repos/Abracadabra-sthd/aurora-music/releases/latest` | 正式版号 `x.y.z`（如 `0.14.0`） | 源码仓库 `Abracadabra-sthd/aurora-music` 的 Releases，**只发布正式版，不发布 Beta 版本** |
+| Beta 版 | `https://api.github.com/repos/Abracadabra-sthd/aurora-music-updates/releases/latest` | 预发布版号 `x.y.z-beta.N`（如 `0.14.0-beta.1`） | 更新仓库 `Abracadabra-sthd/aurora-music-updates` 的 Releases，只发布测试版本 |
+
+**Beta 转正流程**：先以 `x.y.z-beta.N` 版本号发布到 Beta 仓库测试；稳定后把 `package.json` 版本号改成正式版号 `x.y.z`（去掉 `-beta.N` 后缀），重新打包后发布到源码仓库 Releases。发布脚本会强制校验：源码仓库拒绝带 `-beta.N` 等预发布后缀的版本号，Beta 仓库只接受 `-beta.N` 版本号。
 
 切换通道时主进程会把配置写入 `AuroraData\update-config.json`（`%APPDATA%\local-music-player\update-config.json`）：
 
@@ -40,23 +42,26 @@
 ## 二、发布一个新版本
 
 1. 修改 `package.json` 的 `version`（例如 `0.1.0` → `0.2.0`）。
-2. 编译 + 生成清单（产物 `release/AuroraMusic-Setup-<版本号>.exe` 与 `release/latest.json`）：
+2. 修改 `package.json` 的 `version`，按通道使用不同版本号：
+   - 正式版（发布到源码仓库）：`x.y.z`，例如 `0.14.0`、`0.13.1`；
+   - Beta 版（发布到 Beta 仓库）：`x.y.z-beta.N`，例如 `0.14.0-beta.1`。
+3. 编译 + 生成清单（产物 `release/AuroraMusic-Setup-<版本号>.exe` 与 `release/latest.json`）：
 
 ```powershell
 npm run dist:update
 ```
 
-3. 发布到 GitHub Releases（需要 `GITHUB_TOKEN`，classic PAT 勾 `repo`，或 fine-grained 勾 Contents 读写）。
+4. 发布到 GitHub Releases（需要 `GITHUB_TOKEN`，classic PAT 勾 `repo`，或 fine-grained 勾 Contents 读写）。
    脚本会按仓库名自动识别通道，也可以用 `--stable` / `--beta` 或 `$env:AURORA_RELEASE_CHANNEL` 显式指定：
 
 ```powershell
 $env:GITHUB_TOKEN = "ghp_xxx"
 $env:UPDATE_NOTES = "本次更新说明"
 
-# 稳定版 → 源码仓库 Releases（stable 通道）
+# 正式版 → 源码仓库 Releases（stable 通道，只允许正式版号 x.y.z，版本号不得带 -beta 后缀）
 npm run publish:github -- Abracadabra-sthd/aurora-music
 
-# Beta 版 → 更新仓库 Releases（beta 通道）
+# Beta 版 → Beta 仓库 Releases（beta 通道，只允许 x.y.z-beta.N 版本号）
 npm run publish:github -- Abracadabra-sthd/aurora-music-updates
 ```
 
