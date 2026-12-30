@@ -1,7 +1,7 @@
 {
   "name": "local-music-player",
   "private": true,
-  "version": "0.12.2",
+  "version": "0.13.0",
   "description": "Aurora Music — 本地音乐播放器（Vue 3 + Electron 桌面版）",
   "type": "module",
   "main": "electron/main.cjs",

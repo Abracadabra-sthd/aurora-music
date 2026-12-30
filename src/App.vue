@@ -623,7 +623,7 @@
             <section class="set-card glass">
               <div class="set-card-head">
                 <div class="set-card-title"><Icon name="download" :size="16" /> 配置文件</div>
-                <div class="set-card-sub">导出皮肤（含自定义皮肤）、均衡器与自定义音效、Jamendo Client ID、默认音质、更新源、音乐文件夹等设置（不含登录凭证），换电脑时导入即可恢复</div>
+                <div class="set-card-sub">导出皮肤（含自定义皮肤）、均衡器与自定义音效、Jamendo Client ID、默认音质、更新通道、音乐文件夹等设置（不含登录凭证），换电脑时导入即可恢复</div>
               </div>
               <div class="set-row">
                 <div class="set-row-info">
@@ -648,7 +648,29 @@
             <section class="set-card glass">
               <div class="set-card-head">
                 <div class="set-card-title"><Icon name="refresh" :size="16" /> 软件更新</div>
-                <div class="set-card-sub">新版本优先用热补丁（只下载前端补丁，秒级生效、无需安装）；改动主程序时自动改为下载完整安装包</div>
+                <div class="set-card-sub">稳定版从源码仓库 Releases 获取正式更新，Beta 版从 aurora-music-updates 获取测试更新；新版本优先用热补丁，改动主程序时自动改为下载完整安装包</div>
+              </div>
+              <div class="set-row">
+                <div class="set-row-info">
+                  <div class="set-row-name">更新通道 <span class="set-ver" :class="{ custom: updateChannel !== 'stable' && updateChannel !== 'beta' }">{{ updateChannelLabel }}</span></div>
+                  <div class="set-row-desc">稳定版：Abracadabra-sthd/aurora-music · Beta 版：Abracadabra-sthd/aurora-music-updates；切换后会自动重新检查更新</div>
+                </div>
+                <div class="set-row-actions">
+                  <div class="upd-channel" role="group" aria-label="更新通道">
+                    <button
+                      class="upd-ch-btn"
+                      :class="{ active: updateChannel === 'stable' }"
+                      :disabled="!desktop || updateChannelBusy"
+                      @click="setUpdateChannel('stable')"
+                    >稳定版</button>
+                    <button
+                      class="upd-ch-btn beta"
+                      :class="{ active: updateChannel === 'beta' }"
+                      :disabled="!desktop || updateChannelBusy"
+                      @click="setUpdateChannel('beta')"
+                    >Beta 版</button>
+                  </div>
+                </div>
               </div>
               <div class="set-row">
                 <div class="set-row-info">
@@ -1313,7 +1335,7 @@
           <button class="upd-close" @click="showUpdate = false" title="关闭"><Icon name="close" :size="13" sw="2.2" /></button>
         </div>
         <div class="upd-body">
-          <div class="upd-row">当前版本 <b>v{{ update.current || appVersion }}</b></div>
+          <div class="upd-row">当前版本 <b>v{{ update.current || appVersion }}</b><span class="upd-ch-tag" :class="{ beta: updateChannelLabel === 'Beta 版' }">{{ updateChannelLabel }}通道</span></div>
 
           <template v-if="update.status === 'idle' || update.status === 'checking'">
             <p class="upd-dim">正在检查更新…</p>
@@ -1371,8 +1393,8 @@
           </template>
 
           <template v-else-if="update.status === 'unconfigured'">
-            <p class="upd-dim">还没有配置更新地址。在软件目录新建 <b>update-config.json</b>，把更新源地址填进 <b>feed</b>：</p>
-            <p class="upd-code">{ "feed": "https://api.github.com/repos/用户名/仓库名/releases/latest" }</p>
+            <p class="upd-dim">还没有配置更新通道。可在设置中重新选择「稳定版 / Beta 版」，也可以在软件目录新建 <b>update-config.json</b> 指定更新源：</p>
+            <p class="upd-code">{ "channel": "beta", "feed": "https://api.github.com/repos/用户名/仓库名/releases/latest" }</p>
             <p class="upd-dim small">软件目录：{{ update.configFile }}</p>
           </template>
 
@@ -4143,9 +4165,18 @@ function onTitlebarDblClick(e) {
 }
 
 // ===== 软件更新（桌面版，接口见 electron/main.cjs 的 registerUpdateIpc）=====
-// 更新源只用 GitHub Releases；更新失败时由主进程返回“手动下载页”网址（downloadUrl），界面提示并可用浏览器打开
+// 更新通道走 GitHub Releases；更新失败时由主进程返回“手动下载页”网址（downloadUrl），界面提示并可用浏览器打开
 const appVersion = ref('')
 const appHot = ref(false) // 当前界面是否来自热补丁（只换前端、未重新安装安装包）
+const updateChannel = ref('stable')
+const updateChannelBusy = computed(() =>
+  ['downloading', 'applying', 'verifying', 'installing'].includes(update.value.status)
+)
+const updateChannelLabel = computed(() => {
+  if (updateChannel.value === 'stable') return '稳定版'
+  if (updateChannel.value === 'beta') return 'Beta 版'
+  return '自定义'
+})
 const showUpdate = ref(false)
 const update = ref({ status: 'idle', current: '', latest: '', notes: '', notesVersions: [], message: '', configFile: '', direct: false, verify: '', progress: 0, received: 0, total: 0, speed: 0, downloadUrl: '', downloadDirectUrl: '', hot: false, hotSize: 0 })
 let offUpdateProgress = null
@@ -4227,6 +4258,25 @@ async function openUpdateDialog() {
   if (!desktop) return
   showUpdate.value = true
   await checkUpdate()
+}
+
+// 切换更新通道：stable = 源码仓库 Releases，beta = aurora-music-updates Releases
+async function setUpdateChannel(channel) {
+  if (!desktop || !desktop.setUpdateChannel || updateChannelBusy.value) return
+  if (channel === updateChannel.value) return
+  try {
+    const res = await desktop.setUpdateChannel(channel)
+    if (!res || !res.ok) {
+      showToast((res && res.message) || '切换更新通道失败')
+      return
+    }
+    updateChannel.value = res.channel || channel
+    showToast(`已切换到${updateChannelLabel.value}更新通道`)
+    await checkUpdate()
+    if (update.value.status === 'available') showUpdate.value = true
+  } catch (e) {
+    showToast('切换更新通道失败：' + String(e && e.message ? e.message : e))
+  }
 }
 
 // ===== 用户配置导出 / 导入（换电脑迁移）=====
@@ -4317,6 +4367,7 @@ async function checkUpdate() {
   try {
     const res = await desktop.checkUpdate()
     if (!res) { update.value = { ...update.value, status: 'error', message: '没有返回结果' }; return }
+    if (res.channel) updateChannel.value = res.channel
     const downloadUrl = res.downloadUrl || ''
     const downloadDirectUrl = res.downloadDirectUrl || ''
     if (res.status === 'available') {
@@ -4680,6 +4731,7 @@ onMounted(async () => {
       if (info) {
         appVersion.value = info.version || ''
         appHot.value = !!info.hot
+        if (info.channel) updateChannel.value = info.channel
       }
     } catch {}
     // 刚通过热补丁升级上来：给一次提示
@@ -7118,6 +7170,54 @@ input[type="range"].eq-slider:hover::-webkit-slider-thumb {
   color: #d9d2ff;
   background: rgba(var(--accent-deep-rgb), 0.24);
 }
+.set-ver.custom {
+  color: #ffe3b0;
+  background: rgba(245, 158, 11, 0.18);
+}
+/* 更新通道分段切换（设置页） */
+.upd-channel {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.upd-ch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 28px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-weight: 600;
+  font-family: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+.upd-ch-btn:hover:not(:disabled):not(.active) {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+}
+.upd-ch-btn.active {
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  box-shadow: 0 4px 12px rgba(var(--accent-rgb), 0.32);
+}
+.upd-ch-btn.beta.active {
+  background: linear-gradient(135deg, #22d3ee, #3b82f6);
+  box-shadow: 0 4px 12px rgba(34, 211, 238, 0.28);
+}
+.upd-ch-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
 /* 当前版本来自热补丁（只换前端未重装）时的小标签 */
 .set-hot-tag {
   display: inline-block;
@@ -7328,6 +7428,21 @@ input[type="range"].eq-slider:hover::-webkit-slider-thumb {
 }
 .upd-row { font-size: 12.5px; color: var(--text-dim); margin-bottom: 10px; }
 .upd-row b { color: var(--text); }
+.upd-ch-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #d9d2ff;
+  background: rgba(var(--accent-deep-rgb), 0.24);
+  vertical-align: 1px;
+}
+.upd-ch-tag.beta {
+  color: #b9f3ff;
+  background: rgba(34, 211, 238, 0.16);
+}
 .upd-body { font-size: 13.5px; line-height: 1.6; }
 .upd-dim { color: var(--text-dim); margin: 0 0 8px; word-break: break-all; }
 .upd-wait { color: var(--accent2-soft); margin: 0 0 8px; font-size: 12.5px; }

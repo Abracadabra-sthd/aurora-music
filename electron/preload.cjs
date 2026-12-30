@@ -60,6 +60,8 @@ contextBridge.exposeInMainWorld('auroraMusic', {
   importConfig: (filePath) => ipcRenderer.invoke('config:import', filePath),
   openInstallDir: () => ipcRenderer.invoke('app:openInstallDir'),
   checkUpdate: () => ipcRenderer.invoke('update:check'),
+  // 切换更新通道：'stable'（稳定版，源码仓库 Releases）/ 'beta'（Beta 版，aurora-music-updates）
+  setUpdateChannel: (channel) => ipcRenderer.invoke('update:setChannel', channel),
   downloadUpdate: () => ipcRenderer.invoke('update:download'),
   // 热更新：只下载约 300KB 的前端补丁并直接切换（不下载完整安装包、不重新安装）；失败时返回的 downloadUrl 可兜底
   applyHotUpdate: () => ipcRenderer.invoke('update:hot'),

@@ -17,15 +17,30 @@ const APP_NAME = 'Aurora Music'
 const SCHEME = 'song'
 
 // ===== 更新接口配置 =====
-// 更新清单 latest.json 的默认地址。留空表示「未内置」：
-// 此时由软件安装目录下的 update-config.json（{ "feed": "地址或本地路径" }）
-// 或环境变量 AURORA_UPDATE_FEED 提供，都不填则界面提示未配置。
+// 更新通道（稳定版 / Beta 版）：两个通道分别对应独立的 GitHub Releases 更新源。
+// 稳定版走源码仓库 Abracadabra-sthd/aurora-music 的 Releases；Beta 版走更新仓库 Abracadabra-sthd/aurora-music-updates。
+// 可在设置页切换；配置文件 update-config.json 里保存 { "channel": "stable" | "beta", "feed": "..." }。
+// 兼容旧配置：只写了 feed 且指向某个通道仓库时会自动识别为对应通道；也可用 AURORA_UPDATE_FEED 临时覆盖。
 // feed 支持：
+//   - GitHub 仓库地址：https://github.com/<owner>/<repo>（也支持带 /releases/latest）
 //   - GitHub Releases API 地址：https://api.github.com/repos/<owner>/<repo>/releases/latest
 //     或简写 github:<owner>/<repo>
 //   - GitHub 网页清单地址：https://github.com/<owner>/<repo>/releases/latest/download/latest.json
 //   - 普通更新清单 latest.json：https://...、本地磁盘路径 D:\updates\latest.json、目录、或 \\NAS\share 共享目录
-const DEFAULT_UPDATE_FEED = ''
+const UPDATE_CHANNELS = {
+  stable: {
+    label: '稳定版',
+    feed: 'https://api.github.com/repos/Abracadabra-sthd/aurora-music/releases/latest',
+    web: 'https://github.com/Abracadabra-sthd/aurora-music/releases/latest/download/latest.json',
+  },
+  beta: {
+    label: 'Beta 版',
+    feed: 'https://api.github.com/repos/Abracadabra-sthd/aurora-music-updates/releases/latest',
+    web: 'https://github.com/Abracadabra-sthd/aurora-music-updates/releases/latest/download/latest.json',
+  },
+}
+const DEFAULT_UPDATE_CHANNEL = 'stable'
+const DEFAULT_UPDATE_FEED = UPDATE_CHANNELS[DEFAULT_UPDATE_CHANNEL].feed
 
 // ===== 本地数据目录（统一收纳缓存与配置）=====
 // 打包版：全部存到「安装目录\AuroraData」这一个文件夹里（Chromium 缓存、Local Storage、settings.json、
@@ -541,11 +556,53 @@ function userUpdateConfigFile() {
   return path.join(app.getPath('userData'), 'update-config.json')
 }
 
-// 读取更新配置：feed（更新源地址）
-// 来源优先级：环境变量 > 软件目录下的 update-config.json > 用户目录副本 > 内置 DEFAULT_UPDATE_FEED
+// ===== 更新通道（稳定版 / Beta 版）=====
+function normalizeUpdateChannel(v) {
+  const s = String(v || '').trim().toLowerCase()
+  return s === 'stable' || s === 'beta' ? s : ''
+}
+function updateFeedForChannel(channel) {
+  const c = normalizeUpdateChannel(channel) || DEFAULT_UPDATE_CHANNEL
+  return UPDATE_CHANNELS[c].feed
+}
+// 从 feed 反推通道：把仓库根地址 / API 地址 / 网页 latest.json 地址统一换算成 API 地址再比对
+function updateChannelFromFeed(feed) {
+  const f = String(feed || '').trim()
+  if (!f) return ''
+  const api = (githubApiFeed(f) || githubApiFromWebFeed(f) || '').toLowerCase()
+  if (!api) return ''
+  for (const ch of Object.keys(UPDATE_CHANNELS)) {
+    const chApi = (githubApiFeed(UPDATE_CHANNELS[ch].feed) || '').toLowerCase()
+    if (chApi && api === chApi) return ch
+  }
+  return ''
+}
+
+// 写 update-config.json：用户目录（AuroraData）必须写；安装目录根下如果已有旧配置也同步更新，避免旧文件覆盖新通道
+function writeUpdateConfigEverywhere(obj) {
+  const files = [userUpdateConfigFile()]
+  try {
+    const inst = updateConfigFile()
+    if (path.resolve(inst).toLowerCase() !== path.resolve(userUpdateConfigFile()).toLowerCase() && fs.existsSync(inst)) files.push(inst)
+  } catch {}
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, JSON.stringify(obj, null, 2) + '\n', 'utf8')
+  }
+}
+function persistUpdateChannel(channel) {
+  const c = normalizeUpdateChannel(channel)
+  if (!c) throw new Error('未知的更新通道')
+  const config = { channel: c, feed: updateFeedForChannel(c) }
+  writeUpdateConfigEverywhere(config)
+  return config
+}
+
+// 读取更新配置：feed（更新源地址）与 channel（stable / beta / custom）
+// 来源优先级：环境变量 > 软件目录下的 update-config.json > 用户目录副本 > 内置默认（稳定版）
 // 同时：软件目录里有配置时，会自动往用户目录回写一份副本
 function readUpdateConfig() {
-  const cfg = { feed: '', autoInstall: true }
+  const cfg = { feed: '', channel: '', autoInstall: true }
   const applyFile = (file, isInstallDir) => {
     let j
     try {
@@ -554,14 +611,23 @@ function readUpdateConfig() {
       return
     }
     if (!j || typeof j !== 'object') return
-    if (typeof j.feed === 'string' && j.feed.trim()) cfg.feed = j.feed.trim()
+    const feedRaw = typeof j.feed === 'string' ? j.feed.trim() : ''
+    const channelRaw = normalizeUpdateChannel(j.channel)
+    if (feedRaw) {
+      cfg.feed = feedRaw
+      // 旧配置只写了 feed 时按仓库地址识别通道；识别不了则视为自定义源
+      cfg.channel = updateChannelFromFeed(feedRaw) || channelRaw || 'custom'
+    } else if (channelRaw) {
+      cfg.channel = channelRaw
+      cfg.feed = updateFeedForChannel(channelRaw)
+    }
     if (j.autoInstall === false) cfg.autoInstall = false
     else if (j.autoInstall === true) cfg.autoInstall = true
     if (isInstallDir) {
       // 安装目录里的配置回写一份到用户目录，避免下次覆盖安装后丢失
       try {
         fs.mkdirSync(path.dirname(userUpdateConfigFile()), { recursive: true })
-        fs.writeFileSync(userUpdateConfigFile(), JSON.stringify(j, null, 2), 'utf8')
+        fs.writeFileSync(userUpdateConfigFile(), JSON.stringify(j, null, 2) + '\n', 'utf8')
       } catch {}
     }
   }
@@ -569,8 +635,14 @@ function readUpdateConfig() {
   applyFile(updateConfigFile(), true)
   if (process.env.AURORA_UPDATE_FEED && process.env.AURORA_UPDATE_FEED.trim()) {
     cfg.feed = process.env.AURORA_UPDATE_FEED.trim()
+    cfg.channel = updateChannelFromFeed(cfg.feed) || 'custom'
   }
-  if (!cfg.feed) cfg.feed = DEFAULT_UPDATE_FEED
+  if (!cfg.feed) {
+    const fallback = normalizeUpdateChannel(cfg.channel) || DEFAULT_UPDATE_CHANNEL
+    cfg.channel = fallback
+    cfg.feed = updateFeedForChannel(fallback)
+  }
+  if (!cfg.channel) cfg.channel = updateChannelFromFeed(cfg.feed) || 'custom'
   return cfg
 }
 
@@ -737,9 +809,11 @@ function resolveUpdateUrl(manifest, base, isHttp) {
 }
 
 // ---------- GitHub Releases 直链更新源（api.github.com，国内比 github.com 稳定） ----------
-// feed 支持两种写法：
+// feed 支持：
 //   https://api.github.com/repos/<owner>/<repo>/releases/latest
-//   github:<owner>/<repo>   （简写，等价于上面的地址）
+//   https://github.com/<owner>/<repo>（仓库根地址，等价于 releases/latest）
+//   https://github.com/<owner>/<repo>/releases/latest
+//   github:<owner>/<repo>   （简写，等价于上面的 API 地址）
 // 读取 Release JSON：tag_name → 版本号，assets 里找 AuroraMusic-Setup-<版本号>.exe 与 latest.json
 function githubApiFeed(feed) {
   let f = String(feed || '').trim()
@@ -747,6 +821,11 @@ function githubApiFeed(feed) {
     const m = f.match(/^github:([\w.-]+)\/([\w.-]+)\/?$/i)
     if (!m) return null
     f = `https://api.github.com/repos/${m[1]}/${m[2]}/releases/latest`
+  }
+  // 用户直接填 GitHub 仓库网页地址（如 Beta 源 https://github.com/Abracadabra-sthd/aurora-music-updates）
+  const repoMatch = f.match(/^https?:\/\/(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:\/releases(?:\/latest)?)?\/?$/i)
+  if (repoMatch) {
+    return `https://api.github.com/repos/${repoMatch[1]}/${repoMatch[2]}/releases/latest`
   }
   try {
     const u = new URL(f)
@@ -987,6 +1066,20 @@ function registerUpdateIpc() {
       configFile: updateConfigFile(),
       dataDir: appDataDir || app.getPath('userData'),
       feed: cfg.feed || null,
+      channel: cfg.channel || DEFAULT_UPDATE_CHANNEL,
+    }
+  })
+
+  // 切换更新通道：stable（源码仓库 Releases）/ beta（aurora-music-updates Releases）
+  ipcMain.handle('update:setChannel', (_e, channel) => {
+    try {
+      const c = normalizeUpdateChannel(channel)
+      if (!c) return { ok: false, message: '未知的更新通道' }
+      const cfg = persistUpdateChannel(c)
+      pendingUpdate = null
+      return { ok: true, channel: cfg.channel, feed: cfg.feed }
+    } catch (e) {
+      return { ok: false, message: e && e.message ? e.message : String(e) }
     }
   })
 
@@ -1121,7 +1214,7 @@ function registerUpdateIpc() {
     const current = effectiveVersion()
     const cfg = readUpdateConfig()
     if (!cfg.feed) {
-      return { status: 'unconfigured', current, configFile: updateConfigFile(), installDir: installDir(), downloadUrl: '' }
+      return { status: 'unconfigured', current, channel: cfg.channel, configFile: updateConfigFile(), installDir: installDir(), downloadUrl: '' }
     }
     const manualUrl = manualDownloadPage(cfg.feed)
     try {
@@ -1141,7 +1234,7 @@ function registerUpdateIpc() {
           const latest = m.version
           const downloadUrl = info.releasePage || manualUrl
           if (compareVersions(latest, current) <= 0) {
-            return { status: 'latest', current, latest, source: 'github', downloadUrl }
+            return { status: 'latest', current, latest, channel: cfg.channel, source: 'github', downloadUrl }
           }
           // 跨版本升级：拉取历史 Release，把跳过的中间版本更新说明一起写进去
           let notes = m.notes || ''
@@ -1172,6 +1265,7 @@ function registerUpdateIpc() {
             status: 'available',
             current,
             latest,
+            channel: cfg.channel,
             notes: pendingUpdate.notes,
             notesVersions,
             direct: true,
@@ -1207,9 +1301,9 @@ function registerUpdateIpc() {
       }
       if (!manifest) throw new Error(errors.join('；') || '读取更新清单失败')
       const latest = String((manifest && manifest.version) || '').trim()
-      if (!latest) return { status: 'error', message: '更新清单缺少 version 字段', downloadUrl: manualUrl }
+      if (!latest) return { status: 'error', channel: cfg.channel, message: '更新清单缺少 version 字段', downloadUrl: manualUrl }
       if (compareVersions(latest, current) <= 0) {
-        return { status: 'latest', current, latest, source: ghWeb ? 'github' : undefined, downloadUrl: manualUrl }
+        return { status: 'latest', current, latest, channel: cfg.channel, source: ghWeb ? 'github' : undefined, downloadUrl: manualUrl }
       }
 
       const rawUrl = String((manifest && manifest.url) || '').trim()
@@ -1257,6 +1351,7 @@ function registerUpdateIpc() {
         status: 'available',
         current,
         latest,
+        channel: cfg.channel,
         notes: pendingUpdate.notes,
         notesVersions,
         direct,
@@ -1268,7 +1363,7 @@ function registerUpdateIpc() {
         hotSize: pendingUpdate.hot ? pendingUpdate.hot.size : 0,
       }
     } catch (e) {
-      return { status: 'error', message: e && e.message ? e.message : String(e), downloadUrl: manualUrl }
+      return { status: 'error', channel: cfg.channel, message: e && e.message ? e.message : String(e), downloadUrl: manualUrl }
     }
   })
 
@@ -1843,6 +1938,7 @@ function registerConfigIpc() {
         qqQuality: typeof payload.qqQuality === 'string' ? payload.qqQuality : '',
         neteaseQuality: typeof payload.neteaseQuality === 'string' ? payload.neteaseQuality : '',
         skin: typeof payload.skin === 'string' ? payload.skin : '',
+        updateChannel: cfg.channel || '',
         updateFeed: cfg.feed || '',
         songsDir: typeof settings.songsDir === 'string' ? settings.songsDir : '',
       }
@@ -1890,12 +1986,19 @@ function registerConfigIpc() {
         return { ok: false, message: '这不是 Aurora Music 导出的配置文件' }
       }
       const applied = []
-      // 更新源地址：写到用户数据目录里的 update-config.json
-      if (typeof j.updateFeed === 'string' && j.updateFeed.trim()) {
+      // 更新通道 / 更新源：写到用户数据目录里的 update-config.json（旧导出只有 updateFeed 时按仓库地址识别通道）
+      if (normalizeUpdateChannel(j.updateChannel)) {
         try {
-          fs.mkdirSync(path.dirname(userUpdateConfigFile()), { recursive: true })
-          fs.writeFileSync(userUpdateConfigFile(), JSON.stringify({ feed: j.updateFeed.trim() }, null, 2) + '\n', 'utf8')
-          applied.push('更新源')
+          persistUpdateChannel(j.updateChannel)
+          applied.push('更新通道')
+        } catch {}
+      } else if (typeof j.updateFeed === 'string' && j.updateFeed.trim()) {
+        try {
+          const feed = j.updateFeed.trim()
+          const ch = updateChannelFromFeed(feed)
+          const obj = ch ? { channel: ch, feed } : { feed }
+          writeUpdateConfigEverywhere(obj)
+          applied.push(ch ? '更新通道' : '更新源')
         } catch {}
       }
       // 音乐文件夹：仅当本机也存在这个目录时才应用（换电脑后路径通常不同）

@@ -48,8 +48,8 @@ Aurora Music 是一个完全运行在本机的桌面音乐播放器：前端使�
 
 ### 配置迁移与自动更新
 - 安装版所有配置与缓存统一保存在安装目录的 `AuroraData` 文件夹中
-- 支持导出 / 导入 JSON 配置文件（包含皮肤与自定义皮肤、均衡器与自定义音效、Jamendo Client ID、默认音质、更新源、音乐文件夹等，不包含登录凭证）
-- 基于 GitHub Releases 检查更新：支持下载完整安装包，也支持只更新前端资源的热补丁
+- 支持导出 / 导入 JSON 配置文件（包含皮肤与自定义皮肤、均衡器与自定义音效、Jamendo Client ID、默认音质、更新通道、音乐文件夹等，不包含登录凭证）
+- 基于 GitHub Releases 检查更新：设置页可在 **稳定版 / Beta 版** 更新通道间切换；支持下载完整安装包，也支持只更新前端资源的热补丁
 - 下载后校验文件大小与 SHA-256，校验失败时提供手动下载入口
 
 ## 界面预览
@@ -121,7 +121,10 @@ npm run electron
 # 打包 Windows 安装包并生成更新清单（release/AuroraMusic-Setup-<版本>.exe、latest.json、AuroraWeb-<版本>.json）
 npm run dist:update
 
-# 发布到 GitHub Releases（需要环境变量 GITHUB_TOKEN）
+# 发布稳定版到源码仓库 Releases（自动识别 stable 通道）
+npm run publish:github -- Abracadabra-sthd/aurora-music
+
+# 发布 Beta 版到更新仓库 Releases（自动识别 beta 通道）
 npm run publish:github -- Abracadabra-sthd/aurora-music-updates
 ```
 
@@ -129,10 +132,10 @@ npm run publish:github -- Abracadabra-sthd/aurora-music-updates
 
 ## 下载与更新
 
-- 发布与更新仓库：[Abracadabra-sthd/aurora-music-updates](https://github.com/Abracadabra-sthd/aurora-music-updates)
-- 最新版本下载：[Releases / Latest](https://github.com/Abracadabra-sthd/aurora-music-updates/releases/latest)
+- 稳定版更新仓库：[Abracadabra-sthd/aurora-music](https://github.com/Abracadabra-sthd/aurora-music)（Releases 为正式版本）
+- Beta 版更新仓库：[Abracadabra-sthd/aurora-music-updates](https://github.com/Abracadabra-sthd/aurora-music-updates)（Releases 为测试版本）
 
-安装版可直接在软件内点击侧栏更新箭头或「设置 → 检查更新」完成升级；当仅修改前端代码时优先使用热补丁，无需重新下载完整安装包。
+安装版默认从稳定版通道检查更新，可在「设置 → 软件更新 → 更新通道」切换到 Beta 版；安装版可直接在软件内点击侧栏更新箭头或「设置 → 检查更新」完成升级。当仅修改前端代码时优先使用热补丁，无需重新下载完整安装包；改动了主程序的版本会自动改为下载完整安装包，并且不会上传热补丁。
 
 ## 说明与免责声明
 

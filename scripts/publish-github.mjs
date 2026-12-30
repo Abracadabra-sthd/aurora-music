@@ -6,10 +6,18 @@
 //   node scripts/publish-github.mjs 你的用户名/仓库名
 //   或：npm run publish:github -- 你的用户名/仓库名
 //
+// 更新通道（稳定版 / Beta 版）：
+//   稳定版仓库：Abracadabra-sthd/aurora-music（源码仓库 Releases）
+//   Beta 版仓库：Abracadabra-sthd/aurora-music-updates
+//   脚本会按仓库名自动识别通道（…/aurora-music → stable，…/aurora-music-updates → beta），
+//   也可以用 --stable / --beta 参数或 AURORA_RELEASE_CHANNEL=stable|beta 显式指定。
+//   生成的 update-config.json 会同时写入 { "channel": "stable|beta", "feed": "..." }。
+//
 // 可选环境变量：
 //   GITHUB_REPO=owner/repo      等价于命令行参数
 //   GITHUB_TAG=v0.3.0           自定义 tag，默认 v<版本号>
-//   AURORA_APPLY_CONFIG=1       顺便把 update-config.json 写到本机已安装的软件目录 + %APPDATA%\local-music-player\
+//   AURORA_RELEASE_CHANNEL=beta 强制发布通道（stable / beta）
+//   AURORA_APPLY_CONFIG=1       顺便把 update-config.json 写到本机已安装的软件目录（含 AuroraData）+ %APPDATA%\local-music-player\
 //
 // 流程：
 //   1. 读取 package.json 版本号与 release/AuroraMusic-Setup-<版本号>.exe
@@ -22,8 +30,9 @@
 //        https://api.github.com/repos/<owner>/<repo>/releases/latest
 //
 // 客户端配置（update-config.json）：
-//   { "feed": "https://api.github.com/repos/<owner>/<repo>/releases/latest" }
-//   （也支持简写 "feed": "github:<owner>/<repo>"）
+//   稳定版：{ "channel": "stable", "feed": "https://api.github.com/repos/Abracadabra-sthd/aurora-music/releases/latest" }
+//   Beta 版：{ "channel": "beta", "feed": "https://api.github.com/repos/Abracadabra-sthd/aurora-music-updates/releases/latest" }
+//   （feed 也支持简写 "github:<owner>/<repo>"；客户端内置了这两个通道，一般不需要手动配置）
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -54,7 +63,8 @@ function stripLeadingVersionHeader(text, ver) {
 }
 const notes = stripLeadingVersionHeader(process.env.UPDATE_NOTES || '', version)
 
-const repoArg = (process.argv[2] || process.env.GITHUB_REPO || '').trim()
+const cliArgs = process.argv.slice(2)
+const repoArg = (cliArgs.find((a) => a && !a.startsWith('--')) || process.env.GITHUB_REPO || '').trim()
 const token = (process.env.GITHUB_TOKEN || process.env.GH_TOKEN || '').trim()
 
 if (!repoArg || !/^[\w.-]+\/[\w.-]+$/.test(repoArg)) {
@@ -72,6 +82,21 @@ if (!fs.existsSync(exePath)) {
 
 const [owner, repoName] = repoArg.split('/')
 const API = 'https://api.github.com'
+
+// 更新通道：显式参数 / 环境变量优先；否则按仓库名识别（稳定版源码仓库 aurora-music / Beta 仓库 aurora-music-updates）
+const channelArg = String(process.env.AURORA_RELEASE_CHANNEL || '').trim().toLowerCase()
+const channel = channelArg === 'beta' || channelArg === 'stable'
+  ? channelArg
+  : cliArgs.includes('--beta')
+    ? 'beta'
+    : cliArgs.includes('--stable')
+      ? 'stable'
+      : /^aurora-music-updates$/i.test(repoName)
+        ? 'beta'
+        : /^aurora-music$/i.test(repoName)
+          ? 'stable'
+          : ''
+console.log(`发布通道：${channel === 'beta' ? 'Beta 版' : channel === 'stable' ? '稳定版' : '未指定'}（${owner}/${repoName}）`)
 
 // ---------- 1. 生成本地 latest.json ----------
 const buf = fs.readFileSync(exePath)
@@ -195,6 +220,7 @@ const manifest = {
   fingerprint,
   // 主程序壳指纹（electron/*.cjs 的 sha256），供下一次发布判断是否与上一版一致、能否提供热补丁
   shell: newShell,
+  ...(channel ? { channel } : {}),
   // 热补丁：仅「支持热补丁」的版本才有 web 字段（壳指纹与上一版一致时才会生成并上传补丁包）
   ...(web
     ? {
@@ -437,12 +463,13 @@ for (const n of expectAssets) {
 }
 
 const feedUrl = `https://api.github.com/repos/${owner}/${repoName}/releases/latest`
-const config = { feed: feedUrl }
+const config = channel ? { channel, feed: feedUrl } : { feed: feedUrl }
 const cfgFile = path.join(releaseDir, 'update-config.json')
 fs.writeFileSync(cfgFile, JSON.stringify(config, null, 2) + '\n', 'utf8')
 
 console.log('\n===== 发布完成 =====')
 console.log('Release 页面：' + finalRel.html_url)
+console.log(`更新通道：${channel === 'beta' ? 'Beta 版' : channel === 'stable' ? '稳定版' : '未指定'}`)
 console.log('检查更新地址（feed，以后所有版本固定不变，走 api.github.com 国内更稳）：')
 console.log('  ' + feedUrl)
 console.log('（浏览器能打开 github.com 的网络环境下，也可用：https://github.com/' + owner + '/' + repoName + '/releases/latest/download/latest.json）')
@@ -454,6 +481,7 @@ if (process.env.AURORA_APPLY_CONFIG === '1') {
   const targets = [
     path.join(process.env.APPDATA || '', 'local-music-player', 'update-config.json'),
     path.join(process.env.LOCALAPPDATA || '', 'Programs', 'local-music-player', 'update-config.json'),
+    path.join(process.env.LOCALAPPDATA || '', 'Programs', 'local-music-player', 'AuroraData', 'update-config.json'),
   ]
   for (const t of targets) {
     try {
