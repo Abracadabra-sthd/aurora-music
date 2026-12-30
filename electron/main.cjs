@@ -657,8 +657,50 @@ function parseVersion(v) {
     .map((n) => parseInt(n, 10) || 0)
 }
 
+// SemVer 解析：主.次.修订 + 可选预发布标识（如 0.13.1-beta.1）
+function parseSemver(v) {
+  const m = String(v || '')
+    .trim()
+    .replace(/^v/i, '')
+    .match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/)
+  if (!m) return null
+  return {
+    nums: [Number(m[1]) || 0, Number(m[2]) || 0, Number(m[3]) || 0],
+    pre: m[4] ? m[4].split('.') : [],
+  }
+}
+
 // 返回 1 表示 a > b，-1 表示 a < b，0 表示相等
+// 按 SemVer 规则：先比主.次.修订；三段相同时，正式版 > 预发布版（0.13.1 > 0.13.1-beta.2 > 0.13.1-beta.1）
 function compareVersions(a, b) {
+  const sa = parseSemver(a)
+  const sb = parseSemver(b)
+  if (sa && sb) {
+    for (let i = 0; i < 3; i++) {
+      if (sa.nums[i] !== sb.nums[i]) return sa.nums[i] > sb.nums[i] ? 1 : -1
+    }
+    if (!sa.pre.length && !sb.pre.length) return 0
+    if (!sa.pre.length) return 1
+    if (!sb.pre.length) return -1
+    const len = Math.max(sa.pre.length, sb.pre.length)
+    for (let i = 0; i < len; i++) {
+      const x = sa.pre[i]
+      const y = sb.pre[i]
+      if (x === undefined) return -1
+      if (y === undefined) return 1
+      const xn = /^\d+$/.test(x)
+      const yn = /^\d+$/.test(y)
+      if (xn && yn) {
+        const d = Number(x) - Number(y)
+        if (d !== 0) return d > 0 ? 1 : -1
+      } else if (xn !== yn) {
+        return xn ? -1 : 1
+      } else if (x !== y) {
+        return x > y ? 1 : -1
+      }
+    }
+    return 0
+  }
   const pa = parseVersion(a)
   const pb = parseVersion(b)
   const len = Math.max(pa.length, pb.length)
